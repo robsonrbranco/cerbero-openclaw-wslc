@@ -2876,3 +2876,63 @@ livres). Ficou a `pre-2026.10.9-*` (rollback da versão atual).
 - Pendências: apagar as credenciais da `default` depois de alguns dias estável;
   investigar os reinícios do container (24 em 41 dias, um OOM de processo filho
   em 13/12) se continuarem; Fase 2 (OpenClaw 2026.12.11 + plugin `whatsapp`).
+
+## 58. Upgrade pra OpenClaw 2026.12.11 — trava de 06/10 que nenhuma versão tinha cobrado, `heartbeat` removido da config, plugins só atualizam offline (14/12/2026)
+
+**Escopo:** 2026.10.9 -> 2026.12.11 (lançada no mesmo dia), motivado pelo
+plugin `whatsapp` novo, que exige gateway >= 12.11 (item 57). Notas de versão
+11.1 a 12.11 lidas por busca de termos (schema, migração, breaking, WhatsApp,
+trava): nenhum aviso de quebra. A 11.1 corrige a recuperação da migração
+automática vinda da 10.7-10.9.
+
+**Ordem (igual ao item 56):** cópia verificada com `replicas=0` em pod efêmero
+(`alpine:3` + `rsync sqlite`) para `backups/pre-2026.12.11-20261214T154226Z`
+(3,3 GB, 63.161 arquivos dos dois lados, `rsync -c -n` vazio, 19 bancos
+`integrity_check` ok); merge do PR #10 com o pod parado; CI `success`.
+
+**O que deu errado na subida (WhatsApp fora ~15:40-16:07 UTC):**
+1. **Trava legada.** O gateway saiu com `cannot verify Gateway ownership ...
+   Legacy holder 7 has no PID namespace evidence`. O arquivo
+   `tmp/openclaw-1000/gateway.48d5446a.lock` era de **06/10** (pod da 9.8),
+   renovado pela última vez 69 dias antes; as versões até a 10.9 o ignoravam.
+   Saída oficial, com `replicas=0` e pod de reparo na imagem nova (mesmo
+   container, env e volumes, comando `sleep`):
+   `openclaw gateway recover-lock` (só inspeciona e mostra uma impressão
+   digital) e depois `openclaw gateway recover-lock --confirm <impressão>`.
+   Não apagar o arquivo à mão.
+2. **`agents.defaults.heartbeat` deixou de existir** (config inválida). O
+   heartbeat virou tarefa agendada comum; o `activeHours` posto no item das
+   otimizações de 04/11 bloqueava a validação. O `doctor --fix
+   --non-interactive` migrou o schema do banco mas travou ~10 min em "config
+   flow" e foi cortado pelo `timeout 600`. Removida a chave à mão (backup
+   `openclaw.json.antes-2026.12.11-doctor`), `config validate` ok, gateway
+   subiu sem reinício e passou alguns minutos em "startup migration" e
+   reindexando 4.490 sessões (CLI lento nesse intervalo, não é falha).
+3. **A ronda de 2 em 2 h já era a tarefa `mid-day-check`** (`heartbeat-task:main:...`,
+   migrada antes), sem janela. Reaplicado o horário nela:
+   `openclaw cron edit <id> --active-hours-start 07:00 --active-hours-end 23:00 --active-hours-timezone America/Sao_Paulo`.
+
+**Plugins:** na 12.11, `openclaw plugins update` é **só offline** ("requires
+exclusive offline state ownership"). Feito no pod de reparo com o Deployment
+em 0 (segunda parada, ~5 min): `whatsapp`, `duckduckgo` e `deepseek` 10.9 ->
+12.11 (o `--dry-run` com o gateway vivo dizia que o `deepseek` ficaria; offline
+atualizou). Avisos "Plugin runtime compatibility" do `pino` são de arquivos de
+benchmark do pacote, sem efeito.
+
+**Estado verificado (16:29 UTC):** `OpenClaw 2026.12.11`, 4/4, 0 reinícios,
+WhatsApp `cerbero` connected/healthy, `default` desligada (item 57), espelhos
+wacli conectados com mensagens do minuto, 14 tarefas agendadas.
+
+**Why:** a cada salto grande, o que quebra é o estado acumulado no volume
+(trava velha, chave de config de outra época), não a imagem.
+
+**How to apply:**
+- Antes do merge, com o pod parado: `openclaw gateway recover-lock` (só leitura)
+  e `openclaw config validate` rodando a imagem NOVA no pod de reparo; resolver
+  tudo antes de religar.
+- Atualizar plugins na mesma janela offline, antes de religar.
+- Rodar `doctor` em segundo plano com timeout e não contar com ele para a
+  config.
+- Rollback: cópia `backups/pre-2026.12.11-20261214T154226Z`; imagem
+  `cerbero-gateway:a0c1b8164db66ac7faadd8858a64db3a93d91cb4` (10.9) — com o
+  schema migrado, o caminho de volta é a cópia.
