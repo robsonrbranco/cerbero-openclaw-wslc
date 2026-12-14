@@ -2816,3 +2816,63 @@ rollback: `backups/pre-2026.10.9-20261102T174014Z`; imagem de volta:
 `cerbero-gateway:2c0840e3853ac4fba7734de35a6dae61ef0fc9cc` (2026.9.8) — mas com
 o schema em 25 o caminho de volta é a cópia, não a imagem. As cópias
 `pre-2026.9.8-*` e os `.pre-startup-migration-*.bak` só saem com OK do Branco.
+
+## 57. WhatsApp instável: duas falhas independentes no plugin, e os dois leitores `wacli` parados havia uma semana sem o `doctor` acusar (14/12/2026)
+
+**Sintoma:** o Cerbero falhava no WhatsApp. O próprio agente diagnosticou um
+"acoplamento" entre as duas contas do plugin e propôs desligar a conta `default`
+(número pessoal) ou subir um segundo gateway.
+
+**O que a medição mostrou (log do gateway, ~22 h, 13-14/12):** dois ciclos
+exatos e independentes, sem alternância entre eles — a hipótese de
+acoplamento não se sustentou:
+- conta `default`: fechava com **status 500 a cada 50 min 04 s**, com
+  `connectionId` novo a cada vez (conferido: o evento coincidiu com a escrita do
+  `creds.json` da `default` e com `channels status` "recently reconnected
+  status=500");
+- conta `cerbero`: watchdog **499 ("app silent") a cada 2 h exatas**, mais 428
+  ocasionais.
+- A pasta de credenciais da `default` tinha **36.785 arquivos** (15 mil pre-keys,
+  11 mil lid, 3,9 mil sender-keys...) contra 6.765 da `cerbero`. Causa provável
+  do 500 (inferido, não provado).
+
+**Fase 1 (aplicada):** `channels.whatsapp.accounts.default.enabled=false` por
+hot reload. Motivo: não o acoplamento, e sim que a `default` não fazia nada útil
+(`allowFrom` só o próprio número, grupos desligados, nenhum tráfego no status).
+A leitura do número pessoal continua pelo sidecar `wacli-sync-branco`. Backup:
+`openclaw.json.antes-wa-default-off-20261214`. Depois: `cerbero` connected,
+`default` disabled/stopped.
+
+**Achado no caminho — `wacli` parado em silêncio:** os dois sidecars estavam sem
+sincronizar desde 05/12 (`cerbero`) e 07/12 (`branco`). Log:
+`Client outdated (405) connect failure`. O WhatsApp passou a recusar o cliente
+do wacli 0.16.0, mas o `wacli doctor` continuava mostrando
+`AUTHENTICATED true`. Corrigido no PR #8 (wacli 0.16.0 -> 0.28.0, SHA-256 do
+`checksums.txt` oficial conferido no tarball), com cópia antes:
+`backups/wacli-antes-0.28-20261214/` (`VACUUM INTO` + `integrity_check` ok). O
+wacli mudou para `github.com/openclaw/wacli`. Após o deploy: pod 4/4, 0
+reinícios; o store `cerbero` alcançou o dia na hora; o `branco` drenou a fila
+offline aos poucos (normal: migração do store e avisos de sender key).
+
+**Upstream relevante:** #161976 (respostas falham no handoff após reconexão,
+aberto), #162535 (reconexões rotineiras viram evento de sistema, aberto),
+#190640 corrigido pelo PR #191037 (avisos de reconexão enchem a fila da sessão
+principal). O plugin `whatsapp` mais novo exige OpenClaw >= 2026.12.11, então
+atualizá-lo depende do upgrade do gateway (Fase 2, pendente).
+
+**Limpeza (14/12):** apagada, com OK do Branco, a cópia
+`backups/pre-2026.9.8-20261006T145141Z` (1,8 GB); disco 88% -> 85% (12 GB
+livres). Ficou a `pre-2026.10.9-*` (rollback da versão atual).
+
+**Why:** "autenticado" não é "sincronizando", e um diagnóstico do próprio agente
+é hipótese até a medição confirmar.
+
+**How to apply:**
+- Saúde do wacli = `max(ts)` da tabela `messages` de cada store, não o
+  `doctor`. Procurar `405` no log do sidecar.
+- Atualizar o wacli junto com cada upgrade do OpenClaw.
+- Antes de agir sobre falhas do plugin, separar os ciclos por conta no log
+  (intervalo entre fechamentos e status) antes de aceitar uma causa.
+- Pendências: apagar as credenciais da `default` depois de alguns dias estável;
+  investigar os reinícios do container (24 em 41 dias, um OOM de processo filho
+  em 13/12) se continuarem; Fase 2 (OpenClaw 2026.12.11 + plugin `whatsapp`).
