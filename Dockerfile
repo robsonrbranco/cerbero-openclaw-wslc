@@ -67,8 +67,12 @@ RUN curl -sL "https://github.com/openclaw/gogcli/releases/download/v0.34.1/gogcl
 # de Sampaio. Versao e SHA-256 ficam fixos para o build ser reproduzivel e nao
 # executar um artefato trocado no upstream. A sessao nao vive na imagem: o
 # manifest aponta WACLI_STORE_DIR para o PVC persistente cerbero-data.
-ARG WACLI_VERSION=0.16.0
-ARG WACLI_SHA256=65087d5fb398e5a20d21162e60f3ac56aed3dea36610bc5cec57f03d58344680
+# 0.16.0 -> 0.28.0 em 14/12/2026: o WhatsApp passou a recusar o cliente antigo
+# ("Client outdated (405)") e os dois sidecars pararam de sincronizar em 05-07/12
+# sem o doctor acusar (AUTHENTICATED continua true). SHA-256 do checksums.txt
+# oficial da release, conferido no tarball baixado.
+ARG WACLI_VERSION=0.28.0
+ARG WACLI_SHA256=cda688e7381c047c7cb2d4ad1dcedb8f52c91ad3086ea8a5f3a7a2ba77f01e1d
 # Extraimos num subdiretorio proprio (nao direto em /tmp): o tarball do wacli
 # empacota uma entrada de diretorio "." com dono/permissao de build (uid 501,
 # tipico de macOS) que o tar aplica ao proprio diretorio de destino - extrair
